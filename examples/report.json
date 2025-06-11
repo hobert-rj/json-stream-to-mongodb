@@ -1,0 +1,12 @@
+{
+  "metadata_field_1": "some value",
+  "metadata_field_2": 123,
+  "users": [
+    { "id": 1, "name": "Hobert", "searchTerm": "some text to search for" },
+    { "id": 2, "name": "Gemini" }
+  ],
+  "products": [
+    { "sku": "A123", "name": "Product A", "price": 100 },
+    { "sku": "B456", "name": "Product B", "price": 200 }
+  ]
+} 

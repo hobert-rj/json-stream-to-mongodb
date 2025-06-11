@@ -1,0 +1,39 @@
+{
+  "name": "json-stream-to-mongodb",
+  "version": "1.0.2",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "npm run build",
+    "test": "jest"
+  },
+  "keywords": [
+    "json",
+    "stream",
+    "mongodb",
+    "large file",
+    "typescript"
+  ],
+  "author": "hobert-rj",
+  "license": "ISC",
+  "description": "A TypeScript package to stream large JSON files to a MongoDB database.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hobert-rj/json-stream-to-mongodb.git"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.14",
+    "@types/node": "^24.0.0",
+    "@types/stream-json": "^1.7.8",
+    "jest": "^29.7.0",
+    "mongodb-memory-server": "^10.1.4",
+    "ts-jest": "^29.3.4",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.8.3"
+  },
+  "dependencies": {
+    "mongodb": "^6.17.0",
+    "stream-json": "^1.9.1"
+  }
+}
