@@ -1,6 +1,6 @@
 {
   "name": "json-stream-to-mongodb",
-  "version": "1.0.3",
+  "version": "1.0.5",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
@@ -32,8 +32,8 @@
     "ts-node": "^10.9.2",
     "typescript": "^5.8.3"
   },
-  "dependencies": {
-    "mongodb": "^6.17.0",
+  "peerDependencies": {
+    "mongodb": "^6.0.0",
     "stream-json": "^1.9.1"
   }
 }

@@ -10,7 +10,7 @@ async function main() {
     indexes: {
       "searchTerm": "text",      // Create a text index for searching.
     },
-    logLevel: 'debug', // Example: Set log level to debug
+    logLevel: 'info', // Example: Set log level to debug
     mongoUrl: 'mongodb://localhost:27018' // Mandatory: MongoDB connection URL
   });
 
@@ -19,11 +19,13 @@ async function main() {
     const filePath = path.join(__dirname, 'report.json');
 
     // Call the processFile method with the path to your file.
-    const { databaseName, collections } = await processor.processFile(filePath);
+    const { databaseName, collections, importSessionId, indexesCreated } = await processor.processFile(filePath);
 
     console.log('\n--- Script finished successfully ---');
     console.log('Import Session Database:', databaseName);
     console.log('Collections created in this run:', Object.keys(collections));
+    console.log('Import Session ID:', importSessionId);
+    console.log('Indexes created:', indexesCreated);
   } catch (error) {
     console.error('\n--- Script terminated with an error ---');
   }

@@ -28,6 +28,24 @@ interface JsonToken {
     value?: any;
 }
 
+// Custom error class for invalid JSON content
+export class InvalidJsonError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidJsonError';
+  }
+}
+
+/**
+ * Interface for the result of the processFile method.
+ */
+export interface ProcessFileResult {
+  databaseName: string;
+  collections: { [key: string]: string }; // Collection names created during the import
+  importSessionId: string;
+  indexesCreated: { [collectionName: string]: { [fieldName: string]: 1 | -1 | 'text' } }; // Indexes actually created
+}
+
 export class JsonStreamProcessor {
   private readonly mongoUrl: string;
   private readonly centralLogDbName: string;
@@ -154,12 +172,14 @@ export class JsonStreamProcessor {
    * It streams top-level arrays into collections within the new DB and writes other top-level
    * properties to a metadata collection, also within the new DB.
    * @param {string} filePath - The path to the JSON file to be processed.
+   * @returns {Promise<ProcessFileResult>} An object containing the database name, created collections, import session ID, and a map of indexes created.
    */
-  public async processFile(filePath: string) {
+  public async processFile(filePath: string): Promise<ProcessFileResult> {
     let sessionDb: Db;
     let centralLogCollection: Collection | null = null;
     let importSessionId: string | null = null;
     const createdCollectionsMap: { [key: string]: string } = {};
+    const indexesCreated: { [collectionName: string]: { [fieldName: string]: 1 | -1 | 'text' } } = {};
 
     try {
       // --- 1. Connect to MongoDB and Initialize Central Log ---
@@ -336,7 +356,13 @@ export class JsonStreamProcessor {
       await new Promise<void>((resolve, reject) => {
         tokenProcessor.on('finish', resolve);
         tokenProcessor.on('error', reject);
-        jsonParser.on('error', reject);
+        jsonParser.on('error', (err) => {
+          if (err.message.includes('Unexpected') || err.message.includes('Parser cannot parse input')) {
+            reject(new InvalidJsonError(`The provided file is not a valid JSON file: ${err.message}`));
+          } else {
+            reject(err);
+          }
+        });
         fileStream.on('error', reject);
       });
 
@@ -345,7 +371,10 @@ export class JsonStreamProcessor {
         const collection = sessionDb.collection(collectionName);
         const indexesToApply = this.collectionIndexesToCreate.get(collectionName);
         this.log.debug(`[DEBUG] For collection '${collectionName}', indexesToApply: ${JSON.stringify(indexesToApply)}`);
-        await this._createIndexes(collection, indexesToApply);
+        if (indexesToApply) {
+          await this._createIndexes(collection, indexesToApply);
+          indexesCreated[collectionName] = indexesToApply;
+        }
       }
 
       // --- 7. Finalize Central Log ---
@@ -360,7 +389,7 @@ export class JsonStreamProcessor {
       this.log.info(`[SUCCESS] Finalized log entry for session ${importSessionId}.`);
 
       this.log.info('\n--- ✅ Data Loading Complete ---');
-      return { importSessionId, databaseName: importSessionId, collections: createdCollectionsMap };
+      return { importSessionId, databaseName: importSessionId, collections: createdCollectionsMap, indexesCreated };
 
     } catch (err: any) {
       this.log.error('\n[FATAL] An error occurred during the process:', err);

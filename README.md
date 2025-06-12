@@ -35,7 +35,7 @@ async function main() {
   // Initialize the processor with your MongoDB connection URL and other options.
   // The 'mongoUrl' is mandatory.
   const processor = new JsonStreamProcessor({
-    mongoUrl: 'mongodb://localhost:27018', // Mandatory: MongoDB connection URL
+    mongoUrl: 'mongodb://localhost:27017', // Mandatory: MongoDB connection URL
     // Define indexes to be created on collections that are streamed from top-level JSON arrays.
     // Keys are field names, values are index types (e.g., 1 for ascending, -1 for descending, 'text' for text search).
     indexes: {
@@ -53,12 +53,13 @@ async function main() {
     
     // Process the file. This method streams the JSON, creates a new database,
     // and populates collections and metadata based on the JSON structure.
-    const { databaseName, collections, importSessionId } = await processor.processFile(filePath);
+    const { databaseName, collections, importSessionId, indexesCreated } = await processor.processFile(filePath);
 
     console.log('\n--- Script finished successfully ---');
     console.log('Import Session ID:', importSessionId);
     console.log('Database created for this session:', databaseName);
     console.log('Collections created in this run:', Object.keys(collections));
+    console.log('Indexes created in this run:', indexesCreated);
     console.log('Top-level non-array JSON properties are stored in the "_reportMetadata" collection within this database.');
 
   } catch (error) {
@@ -80,7 +81,16 @@ When `processFile` is called, the library performs the following actions:
 2.  **Top-Level Array to Collection**: If the JSON file contains top-level arrays (e.g., `{"users": [...], "products": [...]}`), each array will be streamed into its own dedicated MongoDB collection within the new session database. The collection name will be the key of the array (e.g., "users", "products").
 3.  **Top-Level Properties to Metadata**: Any top-level JSON properties that are *not* arrays (e.g., `{"reportName": "Daily Sales", "date": "2023-10-26"}`) are stored in a special metadata collection within the session database. By default, this collection is named `_reportMetadata`.
 4.  **Batch Insertion**: Documents are inserted into collections in configurable batches to optimize performance and manage memory usage for very large files.
-5.  **Index Creation**: Any indexes defined in the `indexes` option will be created on the corresponding collections that are streamed from top-level arrays, once all documents for that collection have been inserted.
+5.  **Index Creation**: Any indexes defined in the `indexes` option will be created on the corresponding collections that are streamed from top-level arrays, once all documents for that collection have been inserted. The `processFile` method now also returns an `indexesCreated` object, detailing the indexes that were successfully applied to each collection.
+
+### Error Handling
+
+The `JsonStreamProcessor` throws specific errors for different failure scenarios:
+
+*   **`InvalidJsonError`**: This custom error is thrown when the provided input file is not a valid JSON. It extends the built-in `Error` class and provides a clear indication that the file content is malformed.
+*   **Other Errors**: File system errors (e.g., file not found - `ENOENT`) or MongoDB connection/operation errors will be re-thrown as standard `Error` objects by Node.js or the MongoDB driver.
+
+It is recommended to wrap the `processFile` call in a `try-catch` block to gracefully handle these errors, as shown in the [Basic Example](#basic-example).
 
 ### Running the Example
 

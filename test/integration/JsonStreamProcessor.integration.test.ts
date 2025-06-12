@@ -2,13 +2,15 @@ import { MongoClient } from 'mongodb';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import * as fs from 'fs';
 import * as path from 'path';
-import { JsonStreamProcessor } from '../../src/index';
+import { JsonStreamProcessor, InvalidJsonError } from '../../src';
 
 describe('JsonStreamProcessor Integration Tests', () => {
   let mongoServer: MongoMemoryServer;
   let client: MongoClient;
   let processor: JsonStreamProcessor;
   let mongoUri: string;
+  let testFilePath: string;
+  let invalidJsonFilePath: string;
 
   // Before all tests, start the in-memory MongoDB server
   beforeAll(async () => {
@@ -25,11 +27,20 @@ describe('JsonStreamProcessor Integration Tests', () => {
     });
   });
 
-  // After each test, clean up the database
+  // After each test, clean up the database and any created files
   afterEach(async () => {
     const db = client.db();
     await db.dropDatabase();
     console.log(`Database dropped.`);
+
+    if (fs.existsSync(testFilePath)) {
+      fs.unlinkSync(testFilePath);
+      console.log(`Cleaned up test file: ${testFilePath}`);
+    }
+    if (fs.existsSync(invalidJsonFilePath)) {
+      fs.unlinkSync(invalidJsonFilePath);
+      console.log(`Cleaned up test file: ${invalidJsonFilePath}`);
+    }
   });
 
   // After all tests, stop the in-memory MongoDB server
@@ -41,7 +52,7 @@ describe('JsonStreamProcessor Integration Tests', () => {
 
   it('should process a JSON file and insert data into correct collections', async () => {
     // Create a dummy JSON file for testing
-    const testFilePath = path.join(__dirname, 'test_report.json');
+    testFilePath = path.join(__dirname, 'test_report.json');
     const testJsonContent = {
       "metadata_test_1": "value A",
       "users": [
@@ -102,7 +113,7 @@ describe('JsonStreamProcessor Integration Tests', () => {
     expect(hasSearchTermIndexProducts).toBe(false);
 
     // Clean up the dummy file
-    fs.unlinkSync(testFilePath);
+    // fs.unlinkSync(testFilePath);
   });
 
   it('should handle file read errors and update central log status', async () => {
@@ -131,5 +142,35 @@ describe('JsonStreamProcessor Integration Tests', () => {
     expect(failedLogEntry.error).toBeDefined();
     expect(failedLogEntry.error).toContain('ENOENT');
     expect(failedLogEntry.failedAt).toBeDefined();
+  });
+
+  it('should throw an error when processing a non-JSON file', async () => {
+    invalidJsonFilePath = path.join(__dirname, 'invalid_test_report.json');
+    fs.writeFileSync(invalidJsonFilePath, 'This is not JSON.');
+
+    let caughtError: any;
+    try {
+      await processor.processFile(invalidJsonFilePath);
+    } catch (error) {
+      caughtError = error;
+    }
+
+    expect(caughtError).toBeInstanceOf(InvalidJsonError);
+    expect(caughtError.message).toContain('The provided file is not a valid JSON file');
+
+    // Verify that a log entry was created (even if it failed)
+    const centralLogDb = client.db(processor['centralLogDbName']);
+    const centralLogCollection = centralLogDb.collection(processor['metadataCollectionName']);
+
+    const logEntries = await centralLogCollection.find({}).sort({ startedAt: -1 }).limit(1).toArray();
+    expect(logEntries.length).toBe(1);
+    const failedLogEntry = logEntries[0];
+
+    expect(failedLogEntry.status).toBe('failed');
+    expect(failedLogEntry.error).toBeDefined();
+    expect(failedLogEntry.error).toContain('Parser cannot parse input: expected a value');
+    expect(failedLogEntry.failedAt).toBeDefined();
+
+    // fs.unlinkSync(invalidJsonFilePath);
   });
 }); 
