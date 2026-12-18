@@ -1,131 +1,171 @@
-# JSON Stream to MongoDB
+# json-stream-to-mongodb
 
-A TypeScript library for efficiently processing large JSON files and streaming their contents into MongoDB collections. This library is designed to handle large datasets by processing JSON in a streaming fashion, preventing memory overload, and organizing data into MongoDB databases and collections based on the JSON structure.
+Stream large JSON files into MongoDB in batches without loading the whole file into memory.
+
+## Overview
+
+`json-stream-to-mongodb` is a TypeScript library for importing large JSON files into MongoDB with bounded memory usage. It parses the file as a stream and writes top-level array properties into their own collections, in batches, inside a new MongoDB database created for each import session. Non-array top-level properties are stored in a metadata collection, and an import log tracks each session in a central database.
 
 ## Features
 
-*   **Stream-based Processing**: Handles large JSON files without loading the entire content into memory.
-*   **Dynamic Collection Creation**: Automatically creates MongoDB collections from top-level JSON arrays.
-*   **Metadata Extraction**: Extracts non-array top-level JSON properties into a metadata collection.
-*   **Configurable Indexes**: Supports defining indexes to be created on imported collections.
-*   **Batch Insertion**: Inserts documents in configurable batches for optimized performance.
-*   **Adjustable Logging**: Control log verbosity with configurable log levels for debugging or production use.
+- **Streaming parser** — reads the file with `stream-json`, so memory use does not grow with file size.
+- **Dynamic collections** — each top-level JSON array property becomes a collection named after the property.
+- **Metadata collection** — top-level non-array properties are stored in a metadata collection inside the session database.
+- **Batch inserts** — documents are inserted in configurable batches (`BATCH_SIZE`, default `10000`).
+- **Indexes** — optional index definitions (`1`, `-1`, `'text'`) are created after the collections are loaded, for fields that actually appear in the collection's documents.
+- **Import log** — each run is recorded in a central database with `in_progress`, `complete`, or `failed` status, timestamps, and the names of created collections.
+- **Typed errors** — malformed JSON throws `InvalidJsonError`; file-system and MongoDB errors are re-thrown unchanged.
+- **Logging** — verbosity controlled with `logLevel` (`silent`, `error`, `warn`, `info`, `debug`).
 
 ## Installation
 
-To use `json-stream-to-mongodb` as a library in your own project, install it via npm. This single command installs both the library and its TypeScript type definitions:
+The package is published on npm as `json-stream-to-mongodb`.
 
 ```bash
 npm install json-stream-to-mongodb
 ```
 
+`mongodb` (^6.0.0) and `stream-json` (^1.9.1) are peer dependencies (installed automatically by npm 7+).
+
+To build from source:
+
+```bash
+git clone https://github.com/hobert-rj/json-stream-to-mongodb.git
+cd json-stream-to-mongodb
+npm install
+npm run build
+```
+
+## Expected JSON shape
+
+The root of the file must be a JSON object. Each top-level property whose value is an array is streamed into a collection with that property's name; the items in those arrays should be JSON objects. Every other top-level property (strings, numbers, booleans, nested objects, etc.) is written to the metadata collection. Nested objects and arrays inside array items are stored as embedded values.
+
+```json
+{
+  "reportName": "Daily Sales",
+  "generatedAt": "2025-06-12",
+  "users": [
+    { "id": 1, "name": "Alice", "addresses": [{ "city": "Paris" }] },
+    { "id": 2, "name": "Bob" }
+  ],
+  "products": [
+    { "sku": "A123", "name": "Product A", "price": 100 }
+  ]
+}
+```
+
+With the example above, the import produces:
+
+- collection `users` with two documents
+- collection `products` with one document
+- metadata collection containing `reportName` and `generatedAt`
+
 ## Usage
 
-The `JsonStreamProcessor` class is the core component of this library, designed to efficiently parse and import large JSON files into MongoDB. It handles the dynamic creation of databases and collections based on your JSON structure.
-
-### Basic Example
-
-Here's how to use `JsonStreamProcessor` to process a JSON file:
-
-```typescript
-import { JsonStreamProcessor } from 'json-stream-to-mongodb'; // Adjust import path if necessary based on your project setup
+```ts
+import { JsonStreamProcessor } from 'json-stream-to-mongodb';
 import * as path from 'path';
 
 async function main() {
-  // Initialize the processor with your MongoDB connection URL and other options.
-  // The 'mongoUrl' is mandatory.
   const processor = new JsonStreamProcessor({
-    mongoUrl: 'mongodb://localhost:27017', // Mandatory: MongoDB connection URL
-    // Define indexes to be created on collections that are streamed from top-level JSON arrays.
-    // Keys are field names, values are index types (e.g., 1 for ascending, -1 for descending, 'text' for text search).
+    mongoUrl: 'mongodb://localhost:27017',
+    // Indexes to create after collections are loaded.
+    // Values: 1 (ascending), -1 (descending), or 'text'.
     indexes: {
-      "productName": 1,         // Example: Ascending index on 'productName'
-      "category": -1,           // Example: Descending index on 'category'
-      "description": "text",    // Example: Text index on 'description'
+      productName: 1,
+      category: -1,
+      description: 'text',
     },
-    // Control the verbosity of log output. Useful for debugging (debug) or production (info, warn, error, silent).
-    logLevel: 'info' // Options: 'silent', 'error', 'warn', 'info', 'debug'
+    logLevel: 'info', // 'silent' | 'error' | 'warn' | 'info' | 'debug'
   });
 
   try {
-    // Specify the path to your JSON file.
-    const filePath = path.join(__dirname, 'examples', 'report.json');
-    
-    // Process the file. This method streams the JSON, creates a new database,
-    // and populates collections and metadata based on the JSON structure.
-    const { databaseName, collections, importSessionId, indexesCreated } = await processor.processFile(filePath);
+    const { databaseName, collections, importSessionId, indexesCreated } =
+      await processor.processFile(path.join(__dirname, 'examples', 'report.json'));
 
-    console.log('\n--- Script finished successfully ---');
-    console.log('Import Session ID:', importSessionId);
-    console.log('Database created for this session:', databaseName);
-    console.log('Collections created in this run:', Object.keys(collections));
-    console.log('Indexes created in this run:', indexesCreated);
-    console.log('Top-level non-array JSON properties are stored in the "_reportMetadata" collection within this database.');
-
+    console.log('Import session ID:', importSessionId);
+    console.log('Session database:', databaseName);
+    console.log('Collections created:', Object.keys(collections));
+    console.log('Indexes created:', indexesCreated);
   } catch (error) {
-    console.error('\n--- Script terminated with an error ---', error);
-  } finally {
-    // It's good practice to ensure the MongoDB client is closed.
-    // The processor automatically closes the connection upon completion or error.
+    console.error('Import failed:', error);
   }
 }
 
 main();
 ```
 
-### How JSON is Processed
+`processFile` returns:
 
-When `processFile` is called, the library performs the following actions:
+```ts
+interface ProcessFileResult {
+  databaseName: string; // database created for this session (same as importSessionId)
+  collections: { [name: string]: string };
+  importSessionId: string;
+  indexesCreated: {
+    [collectionName: string]: { [fieldName: string]: 1 | -1 | 'text' };
+  };
+}
+```
 
-1.  **Dynamic Database Creation**: A new MongoDB database is created for each import session. The name of this database is a unique `importSessionId`, ensuring isolation for each import.
-2.  **Top-Level Array to Collection**: If the JSON file contains top-level arrays (e.g., `{"users": [...], "products": [...]}`), each array will be streamed into its own dedicated MongoDB collection within the new session database. The collection name will be the key of the array (e.g., "users", "products").
-3.  **Top-Level Properties to Metadata**: Any top-level JSON properties that are *not* arrays (e.g., `{"reportName": "Daily Sales", "date": "2023-10-26"}`) are stored in a special metadata collection within the session database. By default, this collection is named `_reportMetadata`.
-4.  **Batch Insertion**: Documents are inserted into collections in configurable batches to optimize performance and manage memory usage for very large files.
-5.  **Index Creation**: Any indexes defined in the `indexes` option will be created on the corresponding collections that are streamed from top-level arrays, once all documents for that collection have been inserted. The `processFile` method now also returns an `indexesCreated` object, detailing the indexes that were successfully applied to each collection.
+## How it works
 
-### Error Handling
+1. Connects to MongoDB and inserts an `in_progress` log entry into `centralLogDbName` (`dynamic_json_imports` by default). The string form of that entry's `_id` becomes the `importSessionId`.
+2. Creates a new database named after `importSessionId` and a metadata collection inside it.
+3. Streams the JSON file token by token via `stream-json`.
+   - When a top-level array starts, a collection with the property's name is registered and its objects are buffered.
+   - When the buffer reaches `BATCH_SIZE`, documents are inserted with `insertMany(..., { ordered: false })`.
+   - Remaining buffered documents are inserted when the array ends.
+   - Duplicate-key errors (`11000`) are logged as warnings and do not abort the import.
+   - Top-level non-array values are upserted into the metadata collection.
+4. After the stream ends, creates each requested index on every collection where the indexed field was found in at least one document.
+5. Updates the import log entry to `complete` with `completedAt` and `collectionsCreated`.
+6. Closes the MongoDB client in a `finally` block. If any error occurs, the log entry is updated to `failed` with the error message and the error is re-thrown.
 
-The `JsonStreamProcessor` throws specific errors for different failure scenarios:
+## Options
 
-*   **`InvalidJsonError`**: This custom error is thrown when the provided input file is not a valid JSON. It extends the built-in `Error` class and provides a clear indication that the file content is malformed.
-*   **Other Errors**: File system errors (e.g., file not found - `ENOENT`) or MongoDB connection/operation errors will be re-thrown as standard `Error` objects by Node.js or the MongoDB driver.
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `mongoUrl` | `string` | — (required) | MongoDB connection URL. |
+| `centralLogDbName` | `string` | `'dynamic_json_imports'` | Database that holds the import log. |
+| `metadataCollectionName` | `string` | `'_reportMetadata'` | Metadata collection name inside each session database; also the collection name used for the import log. |
+| `BATCH_SIZE` | `number` | `10000` | Number of documents per insert batch. |
+| `indexes` | `{ [field: string]: 1 \| -1 \| 'text' }` | `{}` | Indexes to create on collections loaded from top-level arrays. |
+| `logLevel` | `'silent' \| 'error' \| 'warn' \| 'info' \| 'debug'` | `'info'` | Console log verbosity. |
 
-It is recommended to wrap the `processFile` call in a `try-catch` block to gracefully handle these errors, as shown in the [Basic Example](#basic-example).
+## Error handling
 
-### Running the Example
+- **`InvalidJsonError`** (exported, extends `Error`, `name === 'InvalidJsonError'`) is thrown when the parser reports invalid JSON.
+- File-system errors (for example `ENOENT` for a missing file) and MongoDB errors are re-thrown unchanged.
+- On any failure after the log entry has been created, the import log entry is marked `failed` with the error message.
 
-To run the provided example (`examples/run.ts`):
+Wrap `processFile` in `try/catch` to handle these cases.
 
-1.  **Install dependencies**:
-    ```bash
-    npm install
-    npm install --save-dev @types/stream-json ts-node
-    ```
-2.  **Execute the example**:
-    ```bash
-    npx ts-node examples/run.ts
-    ```
+## Running the example
 
-## Configuration Options
+`examples/run.ts` imports `examples/report.json` into a MongoDB instance at `mongodb://localhost:27018` (edit `mongoUrl` in the file if your instance runs elsewhere):
 
-The `JsonStreamProcessor` constructor accepts an `options` object with the following properties:
+```bash
+npm install
+npx ts-node examples/run.ts
+```
 
-*   `mongoUrl: string` (Mandatory): The MongoDB connection URL. (e.g., `'mongodb://localhost:27017'`)
-*   `centralLogDbName?: string`: Name of the database to log all import sessions. Defaults to `'dynamic_json_imports'`. 
-*   `metadataCollectionName?: string`: Collection name for metadata inside each new database. Defaults to `'_reportMetadata'`. 
-*   `BATCH_SIZE?: number`: Number of documents to insert in one go. Defaults to `10000`. 
-*   `indexes?: { [key: string]: 1 | -1 | 'text' }`: An object defining indexes to create. Keys are field names, values are index types (e.g., `1` for ascending, `-1` for descending, or `'text'` for text search).
-*   `logLevel?: 'silent' | 'error' | 'warn' | 'info' | 'debug'`: Controls the verbosity of log output. Defaults to `'info'`.
+## Testing
 
-## Future Improvements
+```bash
+npm test
+```
 
-This section outlines potential enhancements for the library:
+- Unit tests (`test/unit/`) cover option handling, batch insertion, metadata updates, and index creation with mocked collections.
+- Integration tests (`test/integration/`) start an in-memory MongoDB via `mongodb-memory-server` (downloaded on first run), import a sample file, verify collections/metadata/indexes, and check the failure paths (`ENOENT` and invalid JSON). No external MongoDB is required for tests.
 
-*   **Enhanced Error Handling and Reporting**: Implement more granular error classes and detailed reporting for batch insertion failures. Consider using event emitters for non-fatal streaming errors.
-*   **Increased Configuration and Flexibility**: 
-    *   Add support for document transformation callbacks.
-    *   Allow custom `_id` generation logic.
-    *   Provide options for more flexible JSON parsing (e.g., specific JSON paths).
-    *   Expose more `MongoClient` connection options.
-*   **Performance and Resource Management**: Implement explicit backpressure mechanisms in the `Writable` stream to prevent memory overload with very large files. Improve graceful shutdown procedures.
-*   **Advanced Logging Integration**: Consider integrating a more robust logging framework like `winston` or `pino` for features like multiple transports, structured logging, and customizable formats.
+## Limitations
+
+- The root JSON value must be an object, and items in top-level arrays should be JSON objects; other shapes are not supported as collection data.
+- Each import creates a new database named by the session id; there is no cleanup or retention policy for old import databases.
+- Indexes are only requested for fields observed in imported documents; they are not created for fields that never appear.
+- Library only — there is no CLI, no document transformation hook, and no custom `_id` generation.
+
+## License
+
+ISC
