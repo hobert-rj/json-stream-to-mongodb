@@ -3,9 +3,6 @@ import { parser } from 'stream-json';
 import { Writable } from 'stream';
 import { MongoClient, ObjectId, Collection, Db } from 'mongodb';
 
-// Add a note about the dependency: stream-json is used here, but package.json lists jsonstream.
-// To run this, you'll need: npm install stream-json @types/stream-json
-
 interface JsonStreamProcessorOptions {
   mongoUrl: string;
   centralLogDbName?: string;
